@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { Version3Client } from "jira.js";
+import { Version2Client } from "jira.js";
 
 export async function POST(request: NextRequest) {
   try {
@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const client = new Version3Client({
+    const client = new Version2Client({
       host: jiraUrl,
       authentication: {
         basic: {
@@ -31,29 +31,69 @@ export async function POST(request: NextRequest) {
       },
     });
 
+    console.log(
+      "Creating Jira issue with fields:",
+      JSON.stringify(
+        {
+          project: { key: projectKey },
+          summary,
+          description: description || "",
+          issuetype: { name: issuetype || "Task" },
+          labels: labels && labels.length > 0 ? labels : undefined,
+        },
+        null,
+        2,
+      ),
+    );
+
     const issue = await client.issues.createIssue({
       fields: {
-        project: {
-          key: projectKey,
-        },
+        project: { key: projectKey },
         summary: summary,
-        description: description,
-        issuetype: {
-          name: issuetype || "Task",
-        },
-        labels: labels || [],
+        description: description || "",
+        issuetype: { name: issuetype || "Task" },
+        ...(labels && labels.length > 0 ? { labels } : {}),
       },
     });
 
+    console.log("Jira issue created successfully:", (issue as any)?.key);
     return NextResponse.json(issue);
   } catch (error: any) {
-    console.error("Jira Creation Error:", error);
-    // Determine if it's a Jira client error which often has robust response data
-    const errorMessage =
-      error?.response?.data?.errorMessages?.join(", ") ||
-      JSON.stringify(error?.response?.data?.errors) ||
-      error.message ||
-      "Failed to create Jira ticket";
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    // Extract detailed error information
+    const responseData = error?.response?.data;
+
+    console.error("=== JIRA CREATION ERROR ===");
+    console.error("Status:", error?.response?.status);
+    console.error("Status Text:", error?.response?.statusText);
+    console.error("Response Data:", JSON.stringify(responseData, null, 2));
+    console.error("Error Message:", error?.message);
+    console.error("=== END JIRA ERROR ===");
+
+    let errorMessage = "Failed to create Jira ticket";
+
+    if (responseData) {
+      const parts: string[] = [];
+
+      if (responseData.errorMessages && responseData.errorMessages.length > 0) {
+        parts.push(responseData.errorMessages.join("; "));
+      }
+
+      if (responseData.errors && Object.keys(responseData.errors).length > 0) {
+        Object.entries(responseData.errors).forEach(([field, msg]) => {
+          parts.push(`${field}: ${msg}`);
+        });
+      }
+
+      if (parts.length > 0) {
+        errorMessage = parts.join(" | ");
+      }
+    } else if (error?.message) {
+      errorMessage = error.message;
+    }
+
+    return NextResponse.json(
+      { error: errorMessage },
+      { status: error?.response?.status || 500 },
+    );
   }
 }
